@@ -64,5 +64,84 @@ class DMEnvFromGymTest(absltest.TestCase):
     env.close()
 
 
+class _Counter(gym.Env):
+  """A gym.Env whose episodes never end on their own.
+
+  Uses the step/reset signatures DMEnvFromGym expects: reset() returns a
+  bare observation and step() returns a 4-tuple, the same as gym's own
+  TimeLimit wrapper used when this adapter was written.
+  """
+
+  action_space = gym.spaces.Discrete(2)
+  observation_space = gym.spaces.Box(0, 1, (1,), dtype=np.float32)
+
+  def reset(self):
+    return np.zeros(1, np.float32)
+
+  def step(self, action):
+    return np.ones(1, np.float32), 2., False, {}
+
+
+class _TimeLimit(gym.Wrapper):
+  """Minimal stand-in for gym's own (old-style) TimeLimit wrapper."""
+
+  def __init__(self, env, max_episode_steps):
+    super().__init__(env)
+    self._max_episode_steps = max_episode_steps
+    self._elapsed_steps = 0
+
+  def reset(self):
+    self._elapsed_steps = 0
+    return self.env.reset()
+
+  def step(self, action):
+    observation, reward, done, info = self.env.step(action)
+    self._elapsed_steps += 1
+    if self._elapsed_steps >= self._max_episode_steps:
+      info = dict(info, **{'TimeLimit.truncated': not done})
+      done = True
+    return observation, reward, done, info
+
+
+class GymFromDMEnvTest(absltest.TestCase):
+
+  def test_time_limit_is_reported_as_truncated_not_terminal(self):
+    gym_env = _TimeLimit(_Counter(), max_episode_steps=1)
+    env = gym_wrapper.GymFromDMEnv(gym_wrapper.DMEnvFromGym(gym_env))
+    env.reset()
+    _, _, done, info = env.step(0)
+    self.assertTrue(done)
+    self.assertTrue(info.get('TimeLimit.truncated'))
+
+  def test_true_termination_is_not_reported_as_truncated(self):
+
+    class _OneStepEpisode(_Counter):
+
+      def step(self, action):
+        return np.ones(1, np.float32), 2., True, {}
+
+    env = gym_wrapper.GymFromDMEnv(gym_wrapper.DMEnvFromGym(_OneStepEpisode()))
+    env.reset()
+    _, _, done, info = env.step(0)
+    self.assertTrue(done)
+    self.assertNotIn('TimeLimit.truncated', info)
+
+
+class Space2SpecTest(absltest.TestCase):
+
+  def test_multi_discrete_upper_bound_is_inclusive_like_the_gym_space(self):
+    space = gym.spaces.MultiDiscrete([2, 3])
+    spec = gym_wrapper.space2spec(space)
+    for values in ([0, 0], [1, 2]):
+      action = np.array(values, dtype=space.dtype)
+      self.assertTrue(space.contains(action))
+      spec.validate(action)  # Should not raise.
+    for values in ([2, 0], [0, 3], [2, 3]):
+      action = np.array(values, dtype=space.dtype)
+      self.assertFalse(space.contains(action))
+      with self.assertRaises(ValueError):
+        spec.validate(action)
+
+
 if __name__ == '__main__':
   absltest.main()
