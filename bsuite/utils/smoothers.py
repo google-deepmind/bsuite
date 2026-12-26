@@ -45,8 +45,12 @@ def _mean(data: pd.DataFrame, span: float, edge_tolerance: float = 0.):
   stderr_list = []
   for i, num_obs in enumerate(count):
     if num_obs > 0:
-      sub_df = data.loc[(data.x > edges[i] - tol)
-                        & (data.x < edges[i + 1] + tol)]
+      # Match np.histogram: bins are [left, right), the last bin is closed.
+      if i == len(count) - 1:
+        upper = data.x <= edges[i + 1] + tol
+      else:
+        upper = data.x < edges[i + 1] + tol
+      sub_df = data.loc[(data.x >= edges[i] - tol) & upper]
       x_list.append(sub_df.x.mean())
       y_list.append(sub_df.y.mean())
       stderr_list.append(sub_df.y.std() / np.sqrt(len(sub_df)))
