@@ -42,9 +42,15 @@ class GymFromDMEnv(gym.Env):
     timestep = self._env.step(action)
     self._last_observation = timestep.observation
     reward = timestep.reward or 0.
+    info = {}
     if timestep.last():
       self.game_over = True
-    return timestep.observation, reward, timestep.last(), {}
+      # A non-zero discount on the last step means the episode was cut short
+      # by a time limit rather than truly terminated (dm_env.truncation vs.
+      # dm_env.termination), which carries a discount of 0.
+      if timestep.discount:
+        info['TimeLimit.truncated'] = True
+    return timestep.observation, reward, timestep.last(), info
 
   def reset(self) -> np.ndarray:
     self.game_over = False
@@ -127,9 +133,12 @@ def space2spec(space: gym.Space, name: Optional[str] = None):
                               maximum=1.0, name=name)
 
   elif isinstance(space, spaces.MultiDiscrete):
+    # space.nvec holds the category counts, an exclusive upper bound; a
+    # BoundedArray's maximum is inclusive, so the highest valid action is
+    # one less than each count.
     return specs.BoundedArray(shape=space.shape, dtype=space.dtype,
                               minimum=np.zeros(space.shape),
-                              maximum=space.nvec, name=name)
+                              maximum=space.nvec - 1, name=name)
 
   elif isinstance(space, spaces.Tuple):
     return tuple(space2spec(s, name) for s in space.spaces)
